@@ -1,0 +1,9 @@
+Branchless experiment, n = 100000000, 7 runs (mean)
+
+C branchy        136.503 ms
+ASM branchy      122.157 ms
+C branchless      51.154 ms
+ASM branchless    48.711 ms
+
+checksums: 270074027 270074027 270074027 270074027 
+all implementations agree: yes

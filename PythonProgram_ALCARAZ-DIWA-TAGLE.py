@@ -1,40 +1,32 @@
-
+#!/usr/bin/env python3
 """
 PythonProgram_ALCARAZ-DIWA-TAGLE.py
 
 Python implementation of tally_term_units() for the CBARCHI machine project.
 
-This function adds the units of each course to its assigned term.
-If a course is already credited, its units are not included.
+The function adds the units of every course to the bucket of its term.
+Courses that are already credited contribute 0 units.
 
-The program also measures how long the function takes to process
-different array sizes.
+The program also benchmarks the function for several array sizes and can
+write the results as CSV so they can be compared with the C and assembly
+measurements.
+
+Usage:
+    python3 PythonProgram_ALCARAZ-DIWA-TAGLE.py
+    python3 PythonProgram_ALCARAZ-DIWA-TAGLE.py --sizes 1000000 10000000
+    python3 PythonProgram_ALCARAZ-DIWA-TAGLE.py --runs 3 --csv python_results.csv
 """
 
 import argparse
+import csv
 import time
 
 NUM_TERMS = 16
-RUNS = 5
-ARRAY_SIZES = [1_000_000, 10_000_000, 100_000_000]
+DEFAULT_RUNS = 5
+DEFAULT_SIZES = [1_000_000, 10_000_000, 100_000_000]
+SEED = 88172645463325252
 
-# Same random number generator and seed used in the C program.
-rng_state = 88172645463325252
-
-
-def next_rand():
-    global rng_state
-
-    rng_state ^= (rng_state << 13) & 0xFFFFFFFFFFFFFFFF
-    rng_state ^= rng_state >> 7
-    rng_state ^= (rng_state << 17) & 0xFFFFFFFFFFFFFFFF
-
-    return rng_state & 0xFFFFFFFFFFFFFFFF
-
-
-def reset_random():
-    global rng_state
-    rng_state = 88172645463325252
+MASK64 = (1 << 64) - 1
 
 
 def tally_term_units_python(units, credited, term, n, term_totals):
@@ -42,128 +34,114 @@ def tally_term_units_python(units, credited, term, n, term_totals):
     Add the units of courses that have not been credited yet.
 
     Parameters:
-        units: Units assigned to each course.
-        credited: 1 if the course is credited, 0 otherwise.
-        term: Term number assigned to each course (0-15).
-        n: Number of elements in the arrays.
-        term_totals: Array that stores the total units per term.
+        units:       units assigned to each course (1..5)
+        credited:    1 if the course is credited, 0 otherwise
+        term:        term number assigned to each course (0..15)
+        n:           number of elements in the arrays
+        term_totals: output list with NUM_TERMS entries, zeroed by caller
 
-    The term_totals array must be initialized to zeros before calling.
+    term_totals[term[i]] += units[i] for every i where credited[i] == 0.
     """
-    for i in range(n):
-        if credited[i] == 0:
-            term_totals[term[i]] += units[i]
+    for unit, is_credited, term_no in zip(units, credited, term):
+        if is_credited == 0:
+            term_totals[term_no] += unit
 
 
 def generate_data(n):
-    # Using bytearray makes each value take up only one byte,
-    # similar to uint8_t in the C implementation.
+    """
+    Build the same three byte arrays as the C program (same xorshift64
+    generator and the same seed), so that the checksum can be compared
+    across languages.
+    """
     units = bytearray(n)
     credited = bytearray(n)
     term = bytearray(n)
 
+    x = SEED
     for i in range(n):
-        value = next_rand()
+        x ^= (x << 13) & MASK64
+        x ^= x >> 7
+        x ^= (x << 17) & MASK64
+        x &= MASK64
 
-        units[i] = (value % 5) + 1
-        credited[i] = 1 if ((value >> 8) % 10) == 0 else 0
-        term[i] = (value >> 16) % NUM_TERMS
+        units[i] = (x % 5) + 1
+        credited[i] = 1 if ((x >> 8) % 10) == 0 else 0
+        term[i] = (x >> 16) % NUM_TERMS
 
     return units, credited, term
 
 
-def check_results(units, credited, term, n):
-    # Calculate the totals again to check if the results are correct.
-    totals = [0] * NUM_TERMS
-
-    for i in range(n):
-        if credited[i] == 0:
-            totals[term[i]] += units[i]
-
-    return totals
-
-
 def benchmark(n, runs):
-    print(f"\nArray size: {n:,}")
-
     try:
         units, credited, term = generate_data(n)
     except MemoryError:
-        print("Not enough memory to create the arrays.")
-        return
+        print(f"{n:,}: not enough memory to create the arrays")
+        return None
 
-    total_time = 0.0
-    term_totals = [0] * NUM_TERMS
+    # Warm-up run (not measured): primes the interpreter's caches.
+    tally_term_units_python(units, credited, term, n, [0] * NUM_TERMS)
 
-    # Run once before measuring the execution time.
-    tally_term_units_python(
-        units, credited, term, n, [0] * NUM_TERMS
-    )
+    times = []
 
-    for run in range(runs):
-        # Reset the totals before every run.
-        term_totals = [0] * NUM_TERMS
-
+    for _ in range(runs):
+        totals = [0] * NUM_TERMS
         start = time.perf_counter()
-        tally_term_units_python(units, credited, term, n, term_totals)
+        tally_term_units_python(units, credited, term, n, totals)
         end = time.perf_counter()
+        times.append((end - start) * 1000.0)
 
-        total_time += (end - start) * 1000
+    mean_ms = sum(times) / len(times)
+    min_ms = min(times)
+    checksum = sum(totals)
 
-    average_time = total_time / runs
-
-    # Check the results after benchmarking.
-    expected_totals = check_results(units, credited, term, n)
-    match = term_totals == expected_totals
-    all_units = sum(term_totals)
-
-    print(f"Python average time: {average_time:.3f} ms")
-    print(f"Counted units: {all_units}")
-    print(f"Results match: {'Yes' if match else 'No'}")
-
-    print("Units per term:")
-    for i in range(NUM_TERMS):
-        print(f"Term {i}: {term_totals[i]}")
+    print(f"{n:12,} | {mean_ms:10.3f} | {min_ms:10.3f} | {checksum:18,}")
 
     del units, credited, term
+    return n, mean_ms, min_ms, checksum
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Benchmark the Python tally_term_units function."
+        description="Benchmark the Python tally_term_units implementation."
     )
-
     parser.add_argument(
-        "--sizes",
-        nargs="+",
-        type=int,
-        default=ARRAY_SIZES,
-        help="Array sizes to test."
+        "--sizes", nargs="+", type=int, default=DEFAULT_SIZES,
+        help="array sizes to test (default: 1M, 10M, 100M)"
     )
-
     parser.add_argument(
-        "--runs",
-        type=int,
-        default=RUNS,
-        help="Number of times each test is repeated."
+        "--runs", type=int, default=DEFAULT_RUNS,
+        help="measured repetitions per size (default: 5)"
     )
-
+    parser.add_argument(
+        "--csv", default=None,
+        help="write the results to this CSV file"
+    )
     args = parser.parse_args()
 
-    if args.runs < 1:
-        parser.error("The number of runs must be at least 1.")
-
+    if args.runs < 1 or args.runs > 64:
+        parser.error("the number of runs must be between 1 and 64")
     if any(size < 1 for size in args.sizes):
-        parser.error("Array sizes must be greater than 0.")
+        parser.error("array sizes must be greater than 0")
 
-    print("Function: tally_term_units_python")
-    print(f"Average of {args.runs} runs (milliseconds)")
-    print("The same generated data is used for each test.")
+    print(f"Python tally_term_units benchmark - {args.runs} runs per size")
+    print("Times are in milliseconds.\n")
+    print(f"{'array size':>12} | {'mean (ms)':>10} | {'min (ms)':>10} | "
+          f"{'checksum':>18}")
+    print("-" * 62)
 
+    rows = []
     for size in args.sizes:
-        # Start with the same random seed for each array size.
-        reset_random()
-        benchmark(size, args.runs)
+        row = benchmark(size, args.runs)
+        if row is not None:
+            rows.append(row)
+
+    if args.csv:
+        with open(args.csv, "w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["n", "python_mean_ms", "python_min_ms",
+                             "checksum"])
+            writer.writerows(rows)
+        print(f"\nCSV written to {args.csv}")
 
 
 if __name__ == "__main__":

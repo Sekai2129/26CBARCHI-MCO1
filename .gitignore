@@ -1,0 +1,16 @@
+# build artefacts
+*.o
+*.obj
+*.exe
+benchmark
+test_correctness
+branchless_bench
+
+# Python
+__pycache__/
+*.pyc
+
+# editor / OS
+.vscode/
+.idea/
+.DS_Store

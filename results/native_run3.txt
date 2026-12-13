@@ -1,0 +1,12 @@
+tally_term_units benchmark - 5 measured runs per size
+Times are in milliseconds (mean of runs, lower is better).
+
+  array size |    C (ms) |  ASM (ms) | ASM-br (ms) |   C/ASM | C/ASM-br | result
+-------------+-----------+-----------+-----------+---------+---------+-------
+     1000000 |     1.347 |     0.484 |     1.339 |    2.79 |    1.01 | match
+    10000000 |    13.553 |     4.797 |    13.592 |    2.83 |    1.00 | match
+   100000000 |   135.640 |    48.223 |   136.000 |    2.81 |    1.00 | match
+
+C/ASM > 1 means the assembly function was faster than C.
+Checksum = sum of all 16 term totals; it must be identical in
+the C, assembly and Python programs for the same array size.
